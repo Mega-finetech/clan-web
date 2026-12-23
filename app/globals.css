@@ -1,0 +1,68 @@
+@import "tailwindcss";
+
+@theme {
+  --color-brand-charcoal: oklch(15% 0.01 45);
+  --color-brand-grey: oklch(22% 0.015 45);
+  --color-brand-alabaster: oklch(90% 0.015 60);
+  --color-brand-gold: oklch(78% 0.12 85);
+  --color-brand-offwhite: oklch(96% 0.01 60);
+  --color-background: var(--color-brand-charcoal);
+  --color-foreground: var(--color-brand-offwhite);
+  --color-primary: var(--color-brand-alabaster);
+  --color-accent: var(--color-brand-gold);
+  --color-card: var(--color-brand-grey);
+  --color-border: oklch(31% 0.018 45);
+  --color-input: var(--color-brand-grey);
+  --color-ring: var(--color-brand-gold);
+  --color-danger: oklch(64% 0.16 32);
+  --radius-clan: 0.75rem;
+  --font-headline: "Barlow Condensed", "Arial Narrow", sans-serif;
+  --font-body: "DM Sans", "Inter", system-ui, sans-serif;
+}
+
+:root {
+  color-scheme: dark;
+  --background: oklch(15% 0.01 45);
+  --foreground: oklch(96% 0.01 60);
+  --primary: oklch(90% 0.015 60);
+  --accent: oklch(78% 0.12 85);
+  --card: oklch(22% 0.015 45);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  min-height: 100%;
+  background: var(--background);
+}
+
+body {
+  min-height: 100vh;
+  margin: 0;
+  background:
+    radial-gradient(circle at 20% 0%, oklch(78% 0.12 85 / 0.12), transparent 28rem),
+    linear-gradient(180deg, #141210 0%, var(--background) 42%);
+  color: var(--foreground);
+  font-family: var(--font-body);
+  letter-spacing: 0;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+}
+
+button:disabled,
+fieldset:disabled button,
+fieldset:disabled input,
+fieldset:disabled textarea {
+  cursor: not-allowed;
+  opacity: 0.68;
+}
+
+::selection {
+  background: oklch(78% 0.12 85 / 0.32);
+}
