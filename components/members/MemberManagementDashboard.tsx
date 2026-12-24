@@ -347,7 +347,7 @@ function LeaveSection({ clanId, isAdmin, memberCount }: { clanId: string; isAdmi
 
   useEffect(() => {
     if (state.success) {
-      window.location.href = "/onboarding";
+      window.location.href = "/dashboard";
     }
   }, [state.success]);
 

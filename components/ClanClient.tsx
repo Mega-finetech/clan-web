@@ -5,7 +5,8 @@ import { useFormStatus } from "react-dom";
 import { clsx } from "clsx";
 import { ArrowDown, Download, Images, Loader2, Mic, Plus, Send, Trash2 } from "lucide-react";
 import { sendMessageAction, softDeleteMessageAction } from "@/app/actions";
-import { createClient } from "@/lib/supabase/browser";
+import { apiFetch, uploadWithProgress } from "@/lib/api/client";
+import { subscribe as wsSubscribe } from "@/lib/realtime/socket";
 import type { ActionState, Clan, Invite, Membership, Message } from "@/lib/types";
 import { AttachmentMenu } from "@/components/image/AttachmentMenu";
 import { CameraCapture } from "@/components/image/CameraCapture";
@@ -99,14 +100,14 @@ export function ClanClient({
 }
 
 function MessageFeed({ userId, clanId, initialMessages }: { userId: string; clanId: string; initialMessages: Message[] }) {
-  const supabase = useMemo(() => createClient(), []);
   const [messages, setMessages] = useState<Message[]>(initialMessages);
   const scrollRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const [hasNew, setHasNew] = useState(false);
-  const [lastScrollTop, setLastScrollTop] = useState(0);
   const prevMessageIdsRef = useRef(new Set(initialMessages.map((m) => m.id)));
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+  const lastSeenIdRef = useRef<string | null>(initialMessages.length > 0 ? initialMessages[initialMessages.length - 1].id : null);
+  const didInitRef = useRef(false);
 
   const isNearBottom = useCallback(() => {
     const el = scrollRef.current;
@@ -119,47 +120,91 @@ function MessageFeed({ userId, clanId, initialMessages }: { userId: string; clan
     setHasNew(false);
   }, []);
 
-  // Subscribe to real-time inserts/updates
-  useEffect(() => {
-    let mounted = true;
+  const mergeMessages = useCallback((incoming: Message[]) => {
+    if (incoming.length === 0) return;
+    setMessages((current) => {
+      const byId = new Map(current.map((m) => [m.id, m]));
+      for (const m of incoming) {
+        const existing = byId.get(m.id);
+        byId.set(m.id, existing ? { ...existing, ...m } : m);
+      }
+      const merged = Array.from(byId.values()).sort(
+        (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime() || a.id.localeCompare(b.id)
+      );
+      return merged;
+    });
+  }, []);
 
-    async function signMedia(message: Message): Promise<Message> {
-      if (!message.media_url) return message;
-      const bucket =
-        message.media_type === "image"
-          ? "images"
-          : message.media_type === "audio" && message.duration
-            ? "voice-notes"
-            : "clan-media";
-      const { data } = await supabase.storage.from(bucket).createSignedUrl(message.media_url, 60 * 60);
-      return { ...message, signed_url: data?.signedUrl ?? null };
+  const mapBackendMessage = useCallback((m: any): Message => ({
+    id: m.id,
+    clan_id: m.clanId ?? m.clan_id,
+    sender_id: m.senderId ?? m.sender_id,
+    sender_name: m.senderName ?? m.sender_name ?? null,
+    content: m.content ?? null,
+    media_url: m.mediaUrl ?? m.media_url ?? null,
+    media_type: m.mediaType ?? m.media_type ?? null,
+    duration: m.duration ?? null,
+    file_size: m.fileSize ?? m.file_size ?? null,
+    created_at: m.createdAt ?? m.created_at,
+    deleted_at: m.deletedAt ?? m.deleted_at ?? null,
+    signed_url: (m.mediaUrl ?? m.media_url ?? null),
+  }), []);
+
+  // Subscribe to realtime WS events
+  useEffect(() => {
+    let cancelled = false;
+
+    async function catchUp() {
+      const afterId = lastSeenIdRef.current;
+      try {
+        const url = afterId
+          ? `/api/clans/${clanId}/messages?afterId=${encodeURIComponent(afterId)}&limit=100`
+          : `/api/clans/${clanId}/messages?limit=100`;
+        const data = await apiFetch<{ messages: any[]; hasMore: boolean }>(url);
+        if (cancelled) return;
+        const mapped = (data.messages ?? []).map(mapBackendMessage);
+        if (mapped.length > 0) mergeMessages(mapped);
+      } catch {
+        // ignore; next reconnect/ready will retry
+      }
     }
 
-    const channel = supabase
-      .channel(`messages:${clanId}`)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "messages", filter: `clan_id=eq.${clanId}` },
-        async (payload) => {
-          if (!mounted || (payload.eventType !== "INSERT" && payload.eventType !== "UPDATE")) return;
-
-          const next = await signMedia(payload.new as Message);
-          setMessages((current) => {
-            const filtered = current.filter((m) => m.id !== next.id);
-            const merged = [...filtered, next].sort(
-              (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-            );
-            return merged;
-          });
+    const unsubs = [
+      wsSubscribe("message.created", (payload: any) => {
+        if (payload?.message?.clanId !== clanId && payload?.message?.clan_id !== clanId) return;
+        mergeMessages([mapBackendMessage(payload.message)]);
+      }),
+      wsSubscribe("message.deleted", (payload: any) => {
+        if (payload?.message?.clanId !== clanId && payload?.message?.clan_id !== clanId) return;
+        mergeMessages([mapBackendMessage(payload.message)]);
+      }),
+      wsSubscribe("ready", (payload: any) => {
+        if (payload?.clanId !== clanId) return;
+        if (didInitRef.current) {
+          void catchUp();
+        } else {
+          didInitRef.current = true;
+          // Initial ready: catch up in case messages arrived between SSR and WS connect.
+          void catchUp();
         }
-      )
-      .subscribe();
+      }),
+      wsSubscribe("socket.disconnected", () => {
+        // will catch up on next ready
+      }),
+    ];
 
     return () => {
-      mounted = false;
-      supabase.removeChannel(channel);
+      cancelled = true;
+      for (const u of unsubs) u();
     };
-  }, [clanId, supabase]);
+  }, [clanId, mapBackendMessage, mergeMessages]);
+
+  // Track last seen id
+  useEffect(() => {
+    if (messages.length > 0) {
+      lastSeenIdRef.current = messages[messages.length - 1].id;
+    }
+  }, [messages]);
 
   // Auto-scroll on new messages when near bottom
   useEffect(() => {
@@ -203,17 +248,6 @@ function MessageFeed({ userId, clanId, initialMessages }: { userId: string; clan
     });
   }, []);
 
-  // Replace an optimistic message with the server-confirmed one
-  const reconcileMessage = useCallback((optimisticId: string, serverMessage: Message) => {
-    setMessages((current) => {
-      const filtered = current.filter((m) => m.id !== optimisticId);
-      const merged = [...filtered, serverMessage].sort(
-        (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-      );
-      return merged;
-    });
-  }, []);
-
   // Remove a failed optimistic message
   const removeOptimistic = useCallback((optimisticId: string) => {
     setMessages((current) => current.filter((m) => m.id !== optimisticId));
@@ -240,6 +274,7 @@ function MessageFeed({ userId, clanId, initialMessages }: { userId: string; clan
       const formData = new FormData();
       formData.append("clanId", clanId);
       formData.append("content", content);
+      formData.append("id", clientId);
 
       const result = await sendMessageAction({ success: false }, formData);
 
@@ -351,7 +386,7 @@ function MessageBubble({
               isOwn ? "text-background/70" : "text-foreground/62"
             )}
           >
-            {isOwn ? "You" : message.sender_id.slice(0, 8)}
+            {isOwn ? "You" : (message.sender_name || message.sender_id.slice(0, 8))}
           </p>
         ) : null}
         {deleted ? (
@@ -378,6 +413,10 @@ function MessageBubble({
   );
 }
 
+function downloadUrl(src: string): string {
+  return `${src}${src.includes("?") ? "&" : "?"}download=1`;
+}
+
 function MediaPreview({ message, isOwn, onImageClick }: { message: Message; isOwn: boolean; onImageClick?: () => void }) {
   if (!message.signed_url) {
     return <p className={clsx("mt-2 text-xs", isOwn ? "text-background/70" : "text-foreground/62")}>Media unavailable</p>;
@@ -394,7 +433,7 @@ function MediaPreview({ message, isOwn, onImageClick }: { message: Message; isOw
           <img src={message.signed_url} alt="" className="max-h-72 w-full rounded-clan object-cover" />
         </button>
         <a
-          href={message.signed_url}
+          href={downloadUrl(message.signed_url)}
           download
           target="_blank"
           rel="noreferrer"
@@ -412,11 +451,32 @@ function MediaPreview({ message, isOwn, onImageClick }: { message: Message; isOw
     return <video src={message.signed_url} controls className="mt-2 max-h-72 w-full rounded-clan" />;
   }
 
-  if (message.media_type === "audio") {
-    if (message.duration) {
-      return <VoiceNotePlayer src={message.signed_url} duration={message.duration} />;
+  if (message.media_type === "voice_note" || message.media_type === "audio") {
+    const player = message.duration ? (
+      <VoiceNotePlayer src={message.signed_url} duration={message.duration} />
+    ) : (
+      <audio src={message.signed_url} controls className="mt-2 w-full" />
+    );
+
+    if (message.media_type === "voice_note") {
+      return (
+        <div className="group relative mt-2">
+          {player}
+          <a
+            href={downloadUrl(message.signed_url)}
+            download
+            target="_blank"
+            rel="noreferrer"
+            className="absolute right-2 top-2 hidden rounded-full bg-black/50 p-1.5 text-white opacity-0 transition hover:bg-black/70 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 sm:block"
+            aria-label="Download voice note"
+            title="Download"
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+          </a>
+        </div>
+      );
     }
-    return <audio src={message.signed_url} controls className="mt-2 w-full" />;
+    return player;
   }
 
   return null;
@@ -500,42 +560,50 @@ function MessageComposer({ clanId, onSend }: { clanId: string; onSend: (content:
     }
   }
 
-  async function handleVoiceSend(blob: Blob): Promise<boolean> {
+  async function handleVoiceSend(
+    blob: Blob,
+    duration: number,
+    onProgress?: (percent: number) => void
+  ): Promise<boolean> {
     const formData = new FormData();
-    formData.append("audio", blob, "voice.webm");
-    formData.append("duration", String(Math.floor(blob.size / 16000)));
+    formData.append("id", crypto.randomUUID());
+    formData.append("duration", String(duration));
+    formData.append("file", blob, "voice.webm");
 
     try {
-      const res = await fetch(`/api/clans/${clanId}/voice-notes`, {
-        method: "POST",
-        body: formData
-      });
-
-      if (!res.ok) return false;
+      const res = await uploadWithProgress(`/api/clans/${clanId}/voice-notes`, formData, onProgress);
+      if (!res.ok) {
+        const err = await res.json().catch(() => null);
+        setToast(err?.error?.message ?? "Failed to upload voice note. Tap Retry to try again.");
+        return false;
+      }
       return true;
     } catch {
+      setToast("Failed to upload voice note. Tap Retry to try again.");
       return false;
     }
   }
 
-  async function handleImageSend(blob: Blob): Promise<boolean> {
+  async function handleImageSend(blob: Blob, onProgress?: (percent: number) => void): Promise<boolean> {
     if (blob.size > 5 * 1024 * 1024) {
       setToast("Image exceeds the 5MB limit. Please select a smaller file.");
       return false;
     }
 
     const formData = new FormData();
-    formData.append("image", blob, "image.jpg");
+    formData.append("id", crypto.randomUUID());
+    formData.append("file", blob, "image.jpg");
 
     try {
-      const res = await fetch(`/api/clans/${clanId}/images`, {
-        method: "POST",
-        body: formData
-      });
-
-      if (!res.ok) return false;
+      const res = await uploadWithProgress(`/api/clans/${clanId}/images`, formData, onProgress);
+      if (!res.ok) {
+        const err = await res.json().catch(() => null);
+        setToast(err?.error?.message ?? "Failed to upload image. Tap Retry to try again.");
+        return false;
+      }
       return true;
     } catch {
+      setToast("Failed to upload image. Tap Retry to try again.");
       return false;
     }
   }

@@ -1,0 +1,29 @@
+warning: in the working copy of 'app/actions.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'app/dashboard/page.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'app/onboarding/page.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'components/AuthForm.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'components/ClanClient.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'components/image/ImagePreview.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'components/members/MemberManagementDashboard.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'components/onboarding/OnboardingFlow.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'components/voice/VoiceRecorderOverlay.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'lib/env.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'lib/types.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'middleware.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'next.config.mjs', LF will be replaced by CRLF the next time Git touches it
+ app/actions.ts                                   | 350 [32m++++++++[m[31m---------------[m
+ app/api/clans/[clanId]/images/route.ts           |  76 [31m-----[m
+ app/api/clans/[clanId]/voice-notes/route.ts      |  75 [31m-----[m
+ app/dashboard/page.tsx                           | 121 [32m++++[m[31m----[m
+ app/onboarding/page.tsx                          |  34 [32m+[m[31m--[m
+ components/AuthForm.tsx                          |  46 [32m++[m[31m-[m
+ components/ClanClient.tsx                        | 210 [32m+++++++++[m[31m-----[m
+ components/image/ImagePreview.tsx                |  11 [32m+[m[31m-[m
+ components/members/MemberManagementDashboard.tsx |   2 [32m+[m[31m-[m
+ components/onboarding/OnboardingFlow.tsx         |  15 [32m+[m[31m-[m
+ components/voice/VoiceRecorderOverlay.tsx        |   7 [32m+[m[31m-[m
+ lib/env.ts                                       |  27 [32m+[m[31m-[m
+ lib/types.ts                                     |   1 [32m+[m
+ middleware.ts                                    |  27 [32m+[m[31m-[m
+ next.config.mjs                                  |   9 [32m+[m
+ 15 files changed, 425 insertions(+), 586 deletions(-)

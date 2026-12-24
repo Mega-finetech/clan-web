@@ -8,7 +8,7 @@ import { useAudioRecorder } from "@/hooks/useAudioRecorder";
 type Props = {
   clanId: string;
   onCancel: () => void;
-  onSend: (blob: Blob) => Promise<boolean>;
+  onSend: (blob: Blob, duration: number, onProgress?: (percent: number) => void) => Promise<boolean>;
 };
 
 type Stage = "idle" | "recording" | "preview";
@@ -114,7 +114,8 @@ export function VoiceRecorderOverlay({ clanId, onCancel, onSend }: Props) {
     setSending(true);
     setError(null);
 
-    const ok = await onSend(recorder.audioBlob);
+    const duration = Math.min(300, Math.max(0, Math.round(recorder.duration || previewDuration || 0)));
+    const ok = await onSend(recorder.audioBlob, duration);
 
     if (ok) {
       recorder.clearRecording();
@@ -127,7 +128,7 @@ export function VoiceRecorderOverlay({ clanId, onCancel, onSend }: Props) {
       setError("Failed to upload voice note. Tap Retry to try again.");
       setSending(false);
     }
-  }, [recorder, sending, onSend, onCancel]);
+  }, [recorder, sending, onSend, onCancel, previewDuration]);
 
   const nearLimit = recorder.duration >= 270 && stage === "recording";
 

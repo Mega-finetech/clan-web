@@ -5,7 +5,7 @@ import { Loader2, Send, X } from "lucide-react";
 
 type Props = {
   blob: Blob;
-  onSend: (blob: Blob) => Promise<boolean>;
+  onSend: (blob: Blob, onProgress?: (percent: number) => void) => Promise<boolean>;
   onClose: () => void;
 };
 
@@ -19,14 +19,9 @@ export function ImagePreview({ blob, onSend, onClose }: Props) {
   const handleSend = useCallback(async () => {
     setSending(true);
     setProgress(0);
+    setError(null);
 
-    const simulatedProgress = setInterval(() => {
-      setProgress((p) => Math.min(p + 0.08, 0.85));
-    }, 200);
-
-    const ok = await onSend(blob);
-
-    clearInterval(simulatedProgress);
+    const ok = await onSend(blob, (percent) => setProgress(Math.min(percent, 100) / 100));
 
     if (ok) {
       setProgress(1);

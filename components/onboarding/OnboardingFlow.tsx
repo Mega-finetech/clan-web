@@ -5,13 +5,10 @@ import { useRouter } from "next/navigation";
 import { useFormState, useFormStatus } from "react-dom";
 import { BookOpen, Briefcase, Check, Heart, Home, Loader2, X } from "lucide-react";
 import { acceptInviteAction, createClanAction, declineInviteAction } from "@/app/actions";
-import type { ActionState, Clan, ClanContext, Invite } from "@/lib/types";
+import type { PendingInvite } from "@/lib/api/clans";
+import type { ActionState, ClanContext } from "@/lib/types";
 
 const initialState: ActionState = { success: false };
-
-type PendingInvite = Invite & {
-  clan?: Pick<Clan, "id" | "name" | "context"> | null;
-};
 
 type OnboardingFlowProps = {
   userEmail: string;
@@ -194,12 +191,12 @@ function CreateButton({ disabled }: { disabled: boolean }) {
   );
 }
 
-function InviteCard({ invite }: { invite: PendingInvite }) {
+export function InviteCard({ invite }: { invite: PendingInvite }) {
   return (
     <div className="grid gap-3 rounded-clan border border-border bg-background p-3">
       <div>
-        <p className="font-bold text-primary">{invite.clan?.name ?? "Clan invite"}</p>
-        {invite.clan?.context ? <p className="mt-1 text-sm text-foreground/62">{invite.clan.context}</p> : null}
+        <p className="font-bold text-primary">{invite.clanName}</p>
+        <p className="mt-1 text-sm text-foreground/62">{invite.invitedByEmail}</p>
       </div>
       <div className="grid grid-cols-2 gap-2">
         <InviteAction action={acceptInviteAction} inviteId={invite.id} label="Accept" />
@@ -224,7 +221,7 @@ function InviteAction({
 
   useEffect(() => {
     if (state.success) {
-      window.location.href = label === "Accept" ? "/dashboard" : "/onboarding";
+      window.location.href = "/dashboard";
     }
   }, [label, state.success]);
 

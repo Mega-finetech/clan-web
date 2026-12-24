@@ -2,18 +2,31 @@
 
 import { Mail, UserPlus } from "lucide-react";
 import { useFormState } from "react-dom";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { signInAction, signUpAction } from "@/app/actions";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 import type { ActionState } from "@/lib/types";
 
 const initialState: ActionState = { success: false };
 
-export function AuthForm() {
-  const [mode, setMode] = useState<"login" | "register">("login");
+type AuthFormProps = {
+  initialMode?: "login" | "register";
+};
+
+export function AuthForm({ initialMode = "login" }: AuthFormProps) {
+  const [mode, setMode] = useState<"login" | "register">(initialMode);
+  const router = useRouter();
   const isLogin = mode === "login";
 
   const [state, formAction] = useFormState(isLogin ? signInAction : signUpAction, initialState);
+
+  useEffect(() => {
+    if (state.success) {
+      router.push("/dashboard");
+      router.refresh();
+    }
+  }, [state.success, router]);
 
   function switchMode() {
     setMode(isLogin ? "register" : "login");
@@ -21,6 +34,22 @@ export function AuthForm() {
 
   return (
     <form action={formAction} className="grid gap-4">
+      {!isLogin ? (
+        <label className="grid gap-2 text-sm text-primary" htmlFor="displayName">
+          Display name
+          <input
+            id="displayName"
+            name="displayName"
+            type="text"
+            autoComplete="nickname"
+            required
+            maxLength={50}
+            className="min-h-12 rounded-clan border border-border bg-input px-4 text-base text-foreground outline-none focus:border-accent"
+            placeholder="What should we call you?"
+          />
+        </label>
+      ) : null}
+
       <label className="grid gap-2 text-sm text-primary" htmlFor="email">
         Email
         <input
@@ -42,9 +71,9 @@ export function AuthForm() {
           type="password"
           autoComplete={isLogin ? "current-password" : "new-password"}
           required
-          minLength={isLogin ? undefined : 6}
+          minLength={isLogin ? undefined : 8}
           className="min-h-12 rounded-clan border border-border bg-input px-4 text-base text-foreground outline-none focus:border-accent"
-          placeholder={isLogin ? "Your password" : "At least 6 characters"}
+          placeholder={isLogin ? "Your password" : "At least 8 characters"}
         />
       </label>
 
@@ -57,7 +86,7 @@ export function AuthForm() {
             type="password"
             autoComplete="new-password"
             required
-            minLength={6}
+            minLength={8}
             className="min-h-12 rounded-clan border border-border bg-input px-4 text-base text-foreground outline-none focus:border-accent"
             placeholder="Re-enter your password"
           />
@@ -69,11 +98,6 @@ export function AuthForm() {
       </SubmitButton>
 
       {state.error ? <p className="text-sm text-danger">{state.error}</p> : null}
-      {state.success ? (
-        <p className="text-sm text-accent">
-          {isLogin ? "Signed in successfully." : "Account created. You can now log in."}
-        </p>
-      ) : null}
 
       <button
         type="button"

@@ -33,6 +33,7 @@ export type Message = {
   id: string;
   clan_id: string;
   sender_id: string;
+  sender_name?: string | null;
   content: string | null;
   media_url: string | null;
   media_type: string | null;

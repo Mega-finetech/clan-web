@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { apiFetch, ApiError } from "@/lib/api/server";
 import { createClient } from "@/lib/supabase/server";
 import type { ActionState, ClanContext, Invite, Message } from "@/lib/types";
 
@@ -25,6 +26,12 @@ function cleanEmail(value: FormDataEntryValue | null) {
 
 function isClanContext(value: string): value is ClanContext {
   return clanContexts.includes(value as ClanContext);
+}
+
+function revalidateClanPaths(clanId?: string) {
+  revalidatePath("/dashboard");
+  revalidatePath("/onboarding");
+  if (clanId) revalidatePath(`/clans/${clanId}`);
 }
 
 async function getUser() {
@@ -66,15 +73,17 @@ export async function signInAction(_prevState: ActionState = emptyState, formDat
   }
 
   try {
-    const supabase = await createClient();
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    await apiFetch("/api/auth/login", {
+      method: "POST",
+      body: { email, password }
+    });
 
-    if (error) {
-      return { success: false, error: error.message };
-    }
-
+    revalidatePath("/", "layout");
     return { success: true };
   } catch (error) {
+    if (error instanceof ApiError) {
+      return { success: false, error: error.message };
+    }
     return { success: false, error: messageFromError(error) };
   }
 }
@@ -83,13 +92,18 @@ export async function signUpAction(_prevState: ActionState = emptyState, formDat
   const email = cleanEmail(formData.get("email"));
   const password = cleanText(formData.get("password"));
   const confirmPassword = cleanText(formData.get("confirmPassword"));
+  const displayName = cleanText(formData.get("displayName"));
 
   if (!email) {
     return { success: false, error: "Enter an email address." };
   }
 
-  if (password.length < 6) {
-    return { success: false, error: "Password must be at least 6 characters." };
+  if (displayName.length < 1 || displayName.length > 50) {
+    return { success: false, error: "Display name must be 1-50 characters." };
+  }
+
+  if (password.length < 8) {
+    return { success: false, error: "Password must be at least 8 characters." };
   }
 
   if (password !== confirmPassword) {
@@ -97,31 +111,31 @@ export async function signUpAction(_prevState: ActionState = emptyState, formDat
   }
 
   try {
-    const supabase = await createClient();
-    const { error } = await supabase.auth.signUp({ email, password });
+    await apiFetch("/api/auth/signup", {
+      method: "POST",
+      body: { email, password, displayName }
+    });
 
-    if (error) {
-      return { success: false, error: error.message };
-    }
-
+    revalidatePath("/", "layout");
     return { success: true };
   } catch (error) {
+    if (error instanceof ApiError) {
+      return { success: false, error: error.message };
+    }
     return { success: false, error: messageFromError(error) };
   }
 }
 
 export async function signOutAction(): Promise<ActionState> {
   try {
-    const supabase = await createClient();
-    const { error } = await supabase.auth.signOut();
-
-    if (error) {
-      return { success: false, error: error.message };
-    }
+    await apiFetch("/api/auth/logout", { method: "POST" });
 
     revalidatePath("/", "layout");
     return { success: true };
   } catch (error) {
+    if (error instanceof ApiError) {
+      return { success: false, error: error.message };
+    }
     return { success: false, error: messageFromError(error) };
   }
 }
@@ -139,20 +153,16 @@ export async function createClanAction(_prevState: ActionState = emptyState, for
   }
 
   try {
-    const { supabase } = await getUser();
-    const { error } = await supabase.rpc("create_clan_with_admin", {
-      clan_name: name,
-      clan_context: context
+    const { clanId } = await apiFetch<{ clanId: string }>("/api/clans", {
+      method: "POST",
+      body: { name, context }
     });
-
-    if (error) {
-      return { success: false, error: error.message };
-    }
-
-    revalidatePath("/dashboard");
-    revalidatePath("/onboarding");
+    revalidateClanPaths(clanId);
     return { success: true };
   } catch (error) {
+    if (error instanceof ApiError) {
+      return { success: false, error: error.message };
+    }
     return { success: false, error: messageFromError(error) };
   }
 }
@@ -163,28 +173,24 @@ export async function getPendingInvitesAction(): Promise<
   }
 > {
   try {
-    const { supabase, user } = await getUser();
-    const email = user.email?.toLowerCase();
-
-    if (!email) {
-      return { success: false, error: "Your account has no email address.", invites: [] };
-    }
-
-    const { data, error } = await supabase
-      .from("invites")
-      .select("id, clan_id, email, invited_by, created_at, clan:clans(id, name, context)")
-      .eq("email", email)
-      .order("created_at", { ascending: false });
-
-    if (error) {
-      return { success: false, error: error.message, invites: [] };
-    }
-
+    const data = await apiFetch<{ invites: Array<{ id: string; clanName: string; invitedByEmail: string }> }>(
+      "/api/invites/pending"
+    );
     return {
       success: true,
-      invites: (data ?? []) as unknown as Array<Invite & { clan?: { id: string; name: string; context: ClanContext } | null }>
+      invites: data.invites.map((invite) => ({
+        id: invite.id,
+        clan_id: "",
+        email: invite.invitedByEmail,
+        invited_by: "",
+        created_at: "",
+        clan: { id: "", name: invite.clanName, context: "Friends" }
+      }))
     };
   } catch (error) {
+    if (error instanceof ApiError) {
+      return { success: false, error: error.message, invites: [] };
+    }
     return { success: false, error: messageFromError(error), invites: [] };
   }
 }
@@ -197,19 +203,13 @@ export async function acceptInviteAction(_prevState: ActionState = emptyState, f
   }
 
   try {
-    const { supabase } = await getUser();
-    const { error } = await supabase.rpc("accept_invite", {
-      invite_id: inviteId
-    });
-
-    if (error) {
-      return { success: false, error: error.message };
-    }
-
-    revalidatePath("/dashboard");
-    revalidatePath("/onboarding");
+    const { clanId } = await apiFetch<{ clanId: string }>(`/api/invites/${inviteId}/accept`, { method: "POST" });
+    revalidateClanPaths(clanId);
     return { success: true };
   } catch (error) {
+    if (error instanceof ApiError) {
+      return { success: false, error: error.message };
+    }
     return { success: false, error: messageFromError(error) };
   }
 }
@@ -222,16 +222,13 @@ export async function declineInviteAction(_prevState: ActionState = emptyState, 
   }
 
   try {
-    const { supabase } = await getUser();
-    const { error } = await supabase.from("invites").delete().eq("id", inviteId);
-
-    if (error) {
-      return { success: false, error: error.message };
-    }
-
-    revalidatePath("/onboarding");
+    await apiFetch(`/api/invites/${inviteId}/decline`, { method: "POST" });
+    revalidateClanPaths();
     return { success: true };
   } catch (error) {
+    if (error instanceof ApiError) {
+      return { success: false, error: error.message };
+    }
     return { success: false, error: messageFromError(error) };
   }
 }
@@ -245,39 +242,16 @@ export async function inviteMemberAction(_prevState: ActionState = emptyState, f
   }
 
   try {
-    const { supabase, user } = await getUser();
-    const membership = await getMembership(clanId, user.id);
-
-    if (!membership || membership.role !== "admin") {
-      return { success: false, error: "Only Clan admins can invite members." };
-    }
-
-    const { count, error: countError } = await supabase
-      .from("memberships")
-      .select("id", { count: "exact", head: true })
-      .eq("clan_id", clanId);
-
-    if (countError) {
-      return { success: false, error: countError.message };
-    }
-
-    if ((count ?? 0) >= 50) {
-      return { success: false, error: "Clan member limit reached." };
-    }
-
-    const { error } = await supabase.from("invites").insert({
-      clan_id: clanId,
-      email,
-      invited_by: user.id
+    await apiFetch(`/api/clans/${clanId}/invites`, {
+      method: "POST",
+      body: { email }
     });
-
-    if (error) {
-      return { success: false, error: error.message };
-    }
-
-    revalidatePath("/dashboard");
+    revalidateClanPaths(clanId);
     return { success: true };
   } catch (error) {
+    if (error instanceof ApiError) {
+      return { success: false, error: error.message };
+    }
     return { success: false, error: messageFromError(error) };
   }
 }
@@ -285,13 +259,38 @@ export async function inviteMemberAction(_prevState: ActionState = emptyState, f
 export async function sendMessageAction(_prevState: ActionState = emptyState, formData: FormData): Promise<ActionState> {
   const clanId = cleanText(formData.get("clanId"));
   const content = cleanText(formData.get("content"));
+  const id = cleanText(formData.get("id")) || crypto.randomUUID();
   const mediaFile = formData.get("media");
 
   if (!clanId) {
     return { success: false, error: "Clan not found." };
   }
 
-  if (!content && (!(mediaFile instanceof File) || mediaFile.size === 0)) {
+  // Text-only path (Step 4). Media uploads remain legacy until Step 5/6.
+  const hasMedia = mediaFile instanceof File && mediaFile.size > 0;
+  if (!hasMedia) {
+    if (!content) {
+      return { success: false, error: "Write a message or attach media." };
+    }
+    if (content.length > 2000) {
+      return { success: false, error: "Message is too long." };
+    }
+    try {
+      await apiFetch(`/api/clans/${clanId}/messages`, {
+        method: "POST",
+        body: { id, content }
+      });
+      return { success: true };
+    } catch (error) {
+      if (error instanceof ApiError) {
+        return { success: false, error: error.message };
+      }
+      return { success: false, error: messageFromError(error) };
+    }
+  }
+
+  // Legacy Supabase media path (to be migrated in Step 5/6).
+  if (!content && !hasMedia) {
     return { success: false, error: "Write a message or attach media." };
   }
 
@@ -345,7 +344,6 @@ export async function sendMessageAction(_prevState: ActionState = emptyState, fo
       if (mediaPath) {
         await supabase.storage.from("clan-media").remove([mediaPath]);
       }
-
       return { success: false, error: error.message };
     }
 
@@ -365,22 +363,13 @@ export async function revokeInviteAction(_prevState: ActionState = emptyState, f
   }
 
   try {
-    const { supabase, user } = await getUser();
-    const membership = await getMembership(clanId, user.id);
-
-    if (!membership || membership.role !== "admin") {
-      return { success: false, error: "Only Clan admins can revoke invites." };
-    }
-
-    const { error } = await supabase.from("invites").delete().eq("id", inviteId).eq("clan_id", clanId);
-
-    if (error) {
-      return { success: false, error: error.message };
-    }
-
-    revalidatePath("/dashboard");
+    await apiFetch(`/api/clans/${clanId}/invites/${inviteId}`, { method: "DELETE" });
+    revalidateClanPaths(clanId);
     return { success: true };
   } catch (error) {
+    if (error instanceof ApiError) {
+      return { success: false, error: error.message };
+    }
     return { success: false, error: messageFromError(error) };
   }
 }
@@ -394,37 +383,13 @@ export async function removeMemberAction(_prevState: ActionState = emptyState, f
   }
 
   try {
-    const { supabase, user } = await getUser();
-    const membership = await getMembership(clanId, user.id);
-
-    if (!membership || membership.role !== "admin") {
-      return { success: false, error: "Only Clan admins can remove members." };
-    }
-
-    const { data: target, error: targetError } = await supabase
-      .from("memberships")
-      .select("id, role")
-      .eq("id", memberId)
-      .eq("clan_id", clanId)
-      .maybeSingle();
-
-    if (targetError || !target) {
-      return { success: false, error: "Member not found." };
-    }
-
-    if (target.role === "admin") {
-      return { success: false, error: "Cannot remove another admin." };
-    }
-
-    const { error } = await supabase.from("memberships").delete().eq("id", memberId).eq("clan_id", clanId);
-
-    if (error) {
-      return { success: false, error: error.message };
-    }
-
-    revalidatePath("/dashboard");
+    await apiFetch(`/api/clans/${clanId}/members/${memberId}`, { method: "DELETE" });
+    revalidateClanPaths(clanId);
     return { success: true };
   } catch (error) {
+    if (error instanceof ApiError) {
+      return { success: false, error: error.message };
+    }
     return { success: false, error: messageFromError(error) };
   }
 }
@@ -438,37 +403,13 @@ export async function promoteToAdminAction(_prevState: ActionState = emptyState,
   }
 
   try {
-    const { supabase, user } = await getUser();
-    const membership = await getMembership(clanId, user.id);
-
-    if (!membership || membership.role !== "admin") {
-      return { success: false, error: "Only Clan admins can promote members." };
-    }
-
-    const { data: target, error: targetError } = await supabase
-      .from("memberships")
-      .select("id, role")
-      .eq("id", memberId)
-      .eq("clan_id", clanId)
-      .maybeSingle();
-
-    if (targetError || !target) {
-      return { success: false, error: "Member not found." };
-    }
-
-    if (target.role === "admin") {
-      return { success: false, error: "This member is already an admin." };
-    }
-
-    const { error } = await supabase.from("memberships").update({ role: "admin" }).eq("id", memberId).eq("clan_id", clanId);
-
-    if (error) {
-      return { success: false, error: error.message };
-    }
-
-    revalidatePath("/dashboard");
+    await apiFetch(`/api/clans/${clanId}/members/${memberId}/promote`, { method: "POST" });
+    revalidateClanPaths(clanId);
     return { success: true };
   } catch (error) {
+    if (error instanceof ApiError) {
+      return { success: false, error: error.message };
+    }
     return { success: false, error: messageFromError(error) };
   }
 }
@@ -481,45 +422,13 @@ export async function leaveClanAction(_prevState: ActionState = emptyState, form
   }
 
   try {
-    const { supabase, user } = await getUser();
-    const membership = await getMembership(clanId, user.id);
-
-    if (!membership) {
-      return { success: false, error: "You are not a member of this Clan." };
-    }
-
-    if (membership.role === "admin") {
-      const { count, error: countError } = await supabase
-        .from("memberships")
-        .select("id", { count: "exact", head: true })
-        .eq("clan_id", clanId);
-
-      if (countError) {
-        return { success: false, error: countError.message };
-      }
-
-      if ((count ?? 0) > 1) {
-        const { count: adminCount } = await supabase
-          .from("memberships")
-          .select("id", { count: "exact", head: true })
-          .eq("clan_id", clanId)
-          .eq("role", "admin");
-
-        if ((adminCount ?? 0) <= 1) {
-          return { success: false, error: "Promote another admin before leaving." };
-        }
-      }
-    }
-
-    const { error } = await supabase.from("memberships").delete().eq("id", membership.id).eq("user_id", user.id);
-
-    if (error) {
-      return { success: false, error: error.message };
-    }
-
-    revalidatePath("/dashboard");
+    await apiFetch(`/api/clans/${clanId}/leave`, { method: "POST" });
+    revalidateClanPaths(clanId);
     return { success: true };
   } catch (error) {
+    if (error instanceof ApiError) {
+      return { success: false, error: error.message };
+    }
     return { success: false, error: messageFromError(error) };
   }
 }
@@ -590,27 +499,12 @@ export async function softDeleteMessageAction(formData: FormData): Promise<Actio
   }
 
   try {
-    const { supabase, user } = await getUser();
-    const membership = await getMembership(clanId, user.id);
-
-    if (!membership) {
-      return { success: false, error: "You are not a member of this Clan." };
-    }
-
-    const { error } = await supabase
-      .from("messages")
-      .update({ deleted_at: new Date().toISOString() })
-      .eq("id", messageId)
-      .eq("clan_id", clanId)
-      .eq("sender_id", user.id);
-
-    if (error) {
-      return { success: false, error: error.message };
-    }
-
-    revalidatePath("/dashboard");
+    await apiFetch(`/api/clans/${clanId}/messages/${messageId}`, { method: "DELETE" });
     return { success: true };
   } catch (error) {
+    if (error instanceof ApiError) {
+      return { success: false, error: error.message };
+    }
     return { success: false, error: messageFromError(error) };
   }
 }
